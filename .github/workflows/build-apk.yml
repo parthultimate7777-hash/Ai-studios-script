@@ -15,6 +15,24 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Unzip archive if present
+        run: |
+          for z in *.zip; do
+            [ -f "$z" ] && unzip -o "$z"
+          done
+
+      - name: Locate Gradle project root
+        id: locate
+        run: |
+          SETTINGS_FILE=$(find . -maxdepth 3 \( -name "settings.gradle.kts" -o -name "settings.gradle" \) | head -n 1)
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "Error: Could not find settings.gradle.kts or settings.gradle in the repository."
+            exit 1
+          fi
+          PROJECT_DIR=$(dirname "$SETTINGS_FILE")
+          echo "Found Gradle project in: $PROJECT_DIR"
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -29,12 +47,13 @@ jobs:
       - name: Build Debug APK with retry for transient 429 rate limits
         run: |
           set +e
+          WORKDIR="${{ steps.locate.outputs.project_dir }}"
           max_attempts=5
           attempt=1
           delay=10
           while [ "$attempt" -le "$max_attempts" ]; do
-            echo "Attempt $attempt of $max_attempts: gradle assembleDebug --no-daemon"
-            gradle assembleDebug --no-daemon
+            echo "Attempt $attempt of $max_attempts in '$WORKDIR': gradle -p \"$WORKDIR\" assembleDebug --no-daemon"
+            gradle -p "$WORKDIR" assembleDebug --no-daemon
             status=$?
             if [ "$status" -eq 0 ]; then
               echo "Build succeeded on attempt $attempt."
@@ -54,5 +73,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: app-guard-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: "**/app/build/outputs/apk/debug/*.apk"
           if-no-files-found: error
